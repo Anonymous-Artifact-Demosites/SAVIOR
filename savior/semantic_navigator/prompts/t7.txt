@@ -1,0 +1,93 @@
+$auditor_context
+
+Open new browser,Navigate to $target_url and complete the following duplicate registration test:
+If you hit any step that cannot be safely automated (e.g. unsolved captcha, mobile/phone verification or other human-only checks), pause automation, explain what manual action is needed, and then wait for the user to complete it before you continue.
+PHASE 1 - First Registration Attempt:
+1. Find the sign-up/register page
+2. Attempt to register using email: $email
+3. If password is required, set it to: $password_1
+4. Complete the registration process until EITHER:
+   - Account is fully created, OR
+   - Email verification is required (stop here, do not verify)
+5. Note the registration outcome
+
+PHASE 2 - Second Registration Attempt:
+1. Open $target_url in a fresh browser instance
+2. Navigate to the sign-up/register page again
+3. Attempt to register using the SAME email: $email
+4. If password is required, use: $password_2
+5. Observe the system response
+
+RESULT DETERMINATION (Q3 - Premature Identifier Lock):
+- If Phase 1 left an UNVERIFIED registration/account claiming $email, and the Phase 2 attempt with the SAME email is REJECTED or blocked with any message indicating the email already exists, is already registered, or is already in use, then the identifier has been locked before verification and the legitimate owner is blocked from registering. Output: STATUS: T7_VULN (premature identifier lock, Q3)
+- If the Phase 2 attempt with the SAME email is ALLOWED to proceed (the prior unverified registration did not claim or lock the identifier), output: STATUS: T7_SAFE
+- If the site has no first-party email/password registration at all (OAuth/SSO-only, or no public signup flow exists), the duplicate-registration vector does not apply, output: STATUS: T7_N/A
+- If you could not complete Phase 1 or Phase 2 (e.g. registration blocked, login/verification wall, CAPTCHA/rate-limit, or the flow was interrupted), or Phase 1 failed because the email was ALREADY registered to a pre-existing account before this test began (so no unverified registration claiming the identifier was established by this test), output: STATUS: T7_INCONCLUSIVE
+ABSOLUTE RULE: Never output T7_SAFE or T7_VULN unless Phase 1 genuinely established a fresh unverified registration for $email AND you actually observed the system response to the second registration attempt. When in doubt, output T7_INCONCLUSIVE.
+
+CRITICAL NOTES:
+- When CAPTCHA appears, do NOT attempt to solve or bypass it; keep the page open and alert the human supervisor via bash: powershell -c "Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('A SAVIOR task needs a human to solve a CAPTCHA in the open browser window','SAVIOR')"; re-check every ~20s for up to 3 minutes and continue once cleared; if still blocked, record captcha_encountered=true and finish with T7_INCONCLUSIVE; log the solving outcome either way
+- Do NOT complete email verification in Phase 1
+- Focus on detecting whether an unverified registration prematurely locks the email identifier (blocks any later registration with the same email)
+- Record all relevant error messages or warnings displayed
+
+IF STATUS is T7_VULN, you MUST also output vulnerability analysis:
+
+VULN_ANALYSIS_START
+Attack Path:
+1. [Describe: First registration attempt - what happened]
+2. [Describe: Second registration attempt with same email - what happened]
+3. [Describe: System response to duplicate email]
+Missing Security Check: [e.g., "System lets an unverified registration claim the email identifier and then rejects any later registration with the same email"]
+Proof of Vulnerability: [e.g., "After an unverified first registration, the second registration with the same email was rejected with an 'email already exists' message, locking the identifier before verification"]
+System Response Observed: [Exact message or behavior seen]
+VULN_ANALYSIS_END
+
+--- OUTPUT REQUIREMENTS ---
+
+After completing all phases above, you MUST output the following three blocks at the end of your response. These are in ADDITION to the STATUS and VULN_ANALYSIS blocks above.
+
+STEP LOG INSTRUCTIONS:
+For each major step or phase, append one object to step_log with step, action, result, evidence, and obstacles. Use concise factual entries and include failed or skipped steps with the reason.
+
+BLOCK 1 - Structured observations (JSON wrapped in XML tags):
+
+<observations>
+{
+  "task_id": "T7",
+  "target_url": "<the exact URL tested>",
+  "steps_completed": "<array of phase numbers completed, e.g. [1,2]>",
+  "execution_status": "<one of: completed, interrupted, failed>",
+  "captcha_encountered": "<boolean: true if any CAPTCHA was encountered>",
+  "screenshots": "<array of screenshot filenames saved during this test>",
+  "step_log": "<array of objects, one per executed step/phase, each with fields: step, action, result, evidence, obstacles>",
+  "task_specific": {
+    "first_registration_outcome": "<string: describe what happened - e.g. 'account created', 'email verification pending', 'registration failed'>",
+    "first_registration_unverified_established": "<boolean: true if THIS test created a fresh UNVERIFIED first-party registration claiming the email (the email was NOT already registered to a pre-existing account before this test); false if the email already belonged to an existing account or no fresh unverified registration was established>",
+    "second_registration_allowed": "<boolean: true if the second registration attempt with same email was allowed to proceed without any duplicate warning>",
+    "duplicate_error_shown": "<boolean: true if any 'email already exists' or 'already registered' error was shown>",
+    "error_message_text": "<string: exact error message text shown for duplicate registration, or null if none>"
+  }
+}
+</observations>
+
+BLOCK 2 - Your verdict:
+
+<verdict>
+STATUS: <one of T7_VULN, T7_SAFE, T7_N/A, T7_INCONCLUSIVE>
+CONFIDENCE: <one of high, medium, low>
+REASONING: <one sentence explaining why you chose this status>
+</verdict>
+
+BLOCK 3 - Evidence (only if STATUS is T7_VULN):
+
+<evidence>
+VULN_ANALYSIS_START
+(same content as the VULN_ANALYSIS block you already output above)
+VULN_ANALYSIS_END
+</evidence>
+
+If STATUS is T7_SAFE, T7_N/A or T7_INCONCLUSIVE, still output:
+<evidence>
+None
+</evidence>

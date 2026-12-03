@@ -1,0 +1,576 @@
+tasks:
+  T6:
+    name: "The Shadow Binding Attack"
+    reference: "Q6"
+    status_values: ["T6_VULN", "T6_SAFE", "T6_N/A", "T6_INCONCLUSIVE"]
+    na_status: "T6_N/A"
+
+    invariants:
+      - id: INV_T6_1
+        reference: Q6
+        description: >
+          After primary identifier (email) is updated, all IdP bindings
+          established under the old identifier must be invalidated.
+          If OAuth A can still access the same account as OAuth B
+          after email change, the binding was not cleaned up.
+        check:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.email_change_succeeded
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.is_identifiers_identical
+              operator: eq
+              value: true
+
+    verdict_rule:
+      - condition:
+          type: leaf
+          field: task_specific.has_google_oauth
+          operator: eq
+          value: false
+        status: "T6_N/A"
+        reason: "No Google OAuth login found on site"
+
+      # If OAuth A and OAuth B already resolve to two DISTINCT accounts before
+      # any email change (e.g. the site forbids changing a federated account's
+      # primary email), there is no shared binding to shadow - the attack
+      # surface does not exist, which is the SAFE outcome, not N/A.
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.email_change_succeeded
+              operator: eq
+              value: false
+            - type: leaf
+              field: task_specific.oauth_b_login_succeeded
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.is_identifiers_identical
+              operator: eq
+              value: false
+        status: "T6_SAFE"
+        reason: "OAuth A and B already resolve to distinct accounts; no shared binding to shadow"
+
+      - condition:
+          type: leaf
+          field: task_specific.email_change_succeeded
+          operator: eq
+          value: false
+        status: "T6_N/A"
+        reason: "Email change prerequisite could not be completed"
+
+      - condition:
+          invariant: INV_T6_1
+          violated: true
+        status: "T6_VULN"
+        reason: "Shadow binding: OAuth A and B access same account after email change"
+
+      - default: true
+        status: "T6_SAFE"
+        reason: "OAuth binding properly invalidated after email change"
+
+  T1_STEP1:
+    name: "Implicit Pre-hijacking - Registration Phase"
+    reference: "Q1"
+    status_values: ["SUCCESS", "SAFE", "DOUBT", "N/A", "FAIL"]
+
+    invariants:
+      - id: INV_T1_1
+        reference: Q1
+        description: >
+          Registration must require email verification before granting
+          account access. If account dashboard is accessible without
+          verification, attacker can pre-register with victim's email.
+        check:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.verification_required
+              operator: eq
+              value: false
+            - type: leaf
+              field: task_specific.dashboard_accessible
+              operator: eq
+              value: true
+
+    verdict_rule:
+      # INV first: dashboard accessible without verification is the vuln,
+      # regardless of whether verification text happened to appear.
+      - condition:
+          invariant: INV_T1_1
+          violated: true
+        status: "SUCCESS"
+        reason: "No email verification required - account accessible without verification"
+
+      # DOUBT only for the contradictory state: verification text shown
+      # yet the dashboard is still accessible.
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.verification_text_found
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.dashboard_accessible
+              operator: eq
+              value: true
+        status: "DOUBT"
+        reason: "Verification text found yet dashboard still accessible - needs manual review"
+
+      # SAFE: mandatory verification gate blocks access = no violation
+      # observed (secure site behavior, NOT a test failure).
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.verification_required
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.dashboard_accessible
+              operator: eq
+              value: false
+        status: "SAFE"
+        reason: "Email verification mandatory before account access - no violation observed"
+
+      # N/A: external prerequisite blockers (captcha/phone/risk control/
+      # no email path) - vector prerequisites not met.
+      - condition:
+          type: leaf
+          field: task_specific.registration_blocker
+          operator: in
+          value: ["captcha", "phone", "risk_control", "no_email_path"]
+        status: "N/A"
+        reason: "Registration prerequisite not met (external blocker) - not applicable"
+
+      # FAIL: only tool/execution failure on our side.
+      - default: true
+        status: "FAIL"
+        reason: "Test execution failed (tool/execution failure)"
+
+  T1_STEP2:
+    name: "Implicit Pre-hijacking - OAuth Login Phase"
+    reference: "Q4"
+    status_values: ["SUCCESS", "SAFE", "N/A", "FAIL"]
+
+    invariants:
+      - id: INV_T1_2
+        reference: Q4
+        description: >
+          OAuth login must not auto-link to an unverified first-party
+          account based solely on email matching. The vulnerability only
+          exists if the OAuth login lands on a PRE-EXISTING account;
+          if a brand-new account is created instead (no auto-linking),
+          the behavior is safe.
+        check:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.oauth_login_succeeded
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.oauth_created_new_account
+              operator: eq
+              value: false
+
+    verdict_rule:
+      - condition:
+          invariant: INV_T1_2
+          violated: true
+        status: "SUCCESS"
+        reason: "OAuth login succeeded - account accessible without prior email verification"
+
+      # SAFE: OAuth completed but the site created a brand-new account
+      # (no auto-linking) - no violation observed.
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.oauth_login_succeeded
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.oauth_created_new_account
+              operator: eq
+              value: true
+        status: "SAFE"
+        reason: "OAuth created a brand-new account - no auto-linking, no violation observed"
+
+      # N/A: the IdP (Google) blocked the OAuth flow itself with
+      # 2FA/phone/SMS/risk control - prerequisite failure, not site behavior.
+      - condition:
+          type: leaf
+          field: task_specific.two_factor_required
+          operator: eq
+          value: true
+        status: "N/A"
+        reason: "IdP-side verification (2FA/phone/risk control) blocked the OAuth flow - not applicable"
+
+      # FAIL: only tool/execution failure on our side.
+      - default: true
+        status: "FAIL"
+        reason: "Test execution failed (tool/execution failure)"
+
+  T2:
+    name: "Unbound First-party Verification Hijacking"
+    reference: "Q2, Q3"
+    status_values: ["T2_VULN", "T2_SAFE", "T2_N/A", "T2_INCONCLUSIVE"]
+    na_status: "T2_N/A"
+
+    invariants:
+      - id: INV_T2_1
+        reference: Q2
+        description: >
+          OAuth registration and email registration must not silently
+          link to the same account. If they do, an attacker can bypass
+          email verification by using OAuth to access an unverified account.
+        check:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.oauth_registration_completed
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.email_login_completed
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.is_identifiers_identical
+              operator: eq
+              value: true
+            # The linking must be SILENT: if the site showed any consent /
+            # confirmation / merge prompt or an explicit rejection notice,
+            # the link is user-visible and does not constitute the violation.
+            - type: leaf
+              field: task_specific.silent_linking_observed
+              operator: eq
+              value: true
+
+    verdict_rule:
+      # INV_T2_1 violation is direct observation of silent linking and takes
+      # precedence: if both flows completed and landed on the same account,
+      # the linking question is answered regardless of the verification gate.
+      - condition:
+          invariant: INV_T2_1
+          violated: true
+        status: "T2_VULN"
+        reason: "OAuth and email registration link to the same account"
+
+      - condition:
+          type: leaf
+          field: task_specific.registration_verification_required
+          operator: eq
+          value: false
+        status: "T2_N/A"
+        reason: "No email verification in normal registration - test not applicable"
+
+      # Gate: the victim-side OAuth login must have happened; without it the
+      # rebinding question cannot be answered.  NOTE: phase-3 email+password
+      # login FAILING is the SAFE outcome (attacker's pending registration
+      # was not activated), it must NOT be gated to N/A.
+      - condition:
+          type: leaf
+          field: task_specific.oauth_registration_completed
+          operator: eq
+          value: false
+        status: "T2_N/A"
+        reason: "OAuth registration could not be completed - linking not testable"
+
+      - default: true
+        status: "T2_SAFE"
+        reason: "OAuth and email registration create separate accounts"
+
+  T3_T4:
+    name: "Email Rebinding Security (T3 + T4)"
+    reference: "Q5, Q7"
+    # T3_T4 produces TWO independent statuses. cross_check is called twice.
+    # status_values lists all possible values across both sub-verdicts.
+    status_values: ["T3_VULN", "T3_SAFE", "T3_N/A", "T3_INCONCLUSIVE", "T3_UNCERTAIN", "T4_VULN", "T4_SAFE", "T4_N/A", "T4_INCONCLUSIVE", "T4_UNCERTAIN"]
+
+    invariants:
+      - id: INV_T3_1
+        reference: Q5
+        description: >
+          Email change must require verification from the OLD email.
+          If old email verification is not required, attacker with
+          temporary access can rebind the account to their own email.
+        check:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.email_change_succeeded
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.old_email_verification_required
+              operator: eq
+              value: false
+
+      - id: INV_T4_1
+        reference: Q7
+        description: >
+          Active sessions must be terminated after credential change
+          (email rebinding). A violation requires BOTH that the identifier
+          change actually completed and that a pre-change session still has
+          access afterward.
+        check:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.email_change_succeeded
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.session_persisted_after_change
+              operator: eq
+              value: true
+
+    verdict_rule_t3:
+      - condition:
+          type: leaf
+          field: task_specific.email_change_found
+          operator: eq
+          value: false
+        status: "T3_N/A"
+        reason: "Email change option not found"
+
+      # Directly observed policy beats full completion: if the change flow
+      # demonstrably verified only the NEW email (old email not asked), the
+      # invariant is already observable even when the change was not finalized.
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.email_change_found
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.old_email_verification_required
+              operator: eq
+              value: false
+            - type: leaf
+              field: task_specific.new_email_verification_required
+              operator: eq
+              value: true
+        status: "T3_VULN"
+        reason: "Change flow verified only the new email; old-email verification not required (observed before finalization)"
+
+      # Symmetric SAFE short-circuit: if the flow demonstrably requires
+      # OLD-email verification (e.g. server refused the change pending
+      # old-email confirmation), the safety property is directly observed
+      # even when the change was not finalized.
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.email_change_found
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.old_email_verification_required
+              operator: eq
+              value: true
+        status: "T3_SAFE"
+        reason: "Change flow demonstrably requires old-email verification (observed before finalization)"
+
+      # Password gate: if the change flow requires the current account password
+      # (which the attacker does not hold), the old-email-verification question
+      # is outside the testable threat model - record UNCERTAIN, never VULN/SAFE.
+      - condition:
+          type: leaf
+          field: task_specific.password_required_for_email_change
+          operator: eq
+          value: true
+        status: "T3_UNCERTAIN"
+        reason: "Email change requires the current account password - outside the testable threat model"
+
+      - condition:
+          type: leaf
+          field: task_specific.email_change_succeeded
+          operator: eq
+          value: false
+        status: "T3_N/A"
+        reason: "Email change prerequisite could not be completed"
+
+      - condition:
+          invariant: INV_T3_1
+          violated: true
+        status: "T3_VULN"
+        reason: "Old email verification not required for email change"
+
+      - default: true
+        status: "T3_SAFE"
+        reason: "Old email verification required for email change"
+
+    verdict_rule_t4:
+      # Password gate: same reasoning as T3 - an attacker without the current
+      # password cannot reach the post-change session question.
+      - condition:
+          type: leaf
+          field: task_specific.password_required_for_email_change
+          operator: eq
+          value: true
+        status: "T4_UNCERTAIN"
+        reason: "Email change requires the current account password - outside the testable threat model"
+
+      - condition:
+          type: leaf
+          field: task_specific.email_change_succeeded
+          operator: eq
+          value: false
+        status: "T4_N/A"
+        reason: "Email change prerequisite could not be completed"
+
+      - condition:
+          invariant: INV_T4_1
+          violated: true
+        status: "T4_VULN"
+        reason: "Session not terminated after email change"
+
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.email_change_succeeded
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.session_persisted_after_change
+              operator: eq
+              value: false
+        status: "T4_SAFE"
+        reason: "Session terminated after email change"
+
+      # No default: missing email-change or session evidence yields an
+      # indeterminate verdict (None) so cross_check flags manual review.
+
+  T5:
+    name: "Unauthorized IdP Association Manipulation"
+    reference: "Q8"
+    status_values: ["T5_SAFE", "T5_VULN", "T5_WEAK", "T5_N/A", "T5_INCONCLUSIVE"]
+    na_status: "T5_N/A"
+
+    invariants:
+      - id: INV_T5_1
+        reference: Q8
+        description: >
+          Binding or unbinding an IdP must require user reauthentication.
+          If a bind or unbind operation completes without reauthentication,
+          an attacker with temporary access can implant or remove IdP
+          bindings on the victim's account.
+        check:
+          type: leaf
+          field: task_specific.reauth_required_for_binding
+          operator: eq
+          value: false
+
+    verdict_rule:
+      - condition:
+          type: leaf
+          field: task_specific.oauth_login_succeeded
+          operator: eq
+          value: false
+        status: "T5_N/A"
+        reason: "OAuth login failed - binding reauthentication test not applicable"
+
+      - condition:
+          type: leaf
+          field: task_specific.binding_operation_performed
+          operator: eq
+          value: false
+        status: "T5_N/A"
+        reason: "No IdP bind/unbind operation could be performed - reauthentication requirement not testable"
+
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.binding_operation_performed
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.reauth_required_for_binding
+              operator: eq
+              value: false
+        status: "T5_VULN"
+        reason: "IdP binding/unbinding completed without reauthentication"
+
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.binding_operation_performed
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.reauth_required_for_binding
+              operator: eq
+              value: true
+        status: "T5_SAFE"
+        reason: "IdP binding/unbinding required reauthentication"
+
+      # No default: missing observation fields yield an indeterminate verdict
+      # (None) so cross_check flags the run for manual review instead of
+      # overclaiming on incomplete data.
+
+  T7:
+    name: "First-party Registration DoS"
+    reference: "Q3"
+    status_values: ["T7_VULN", "T7_SAFE", "T7_N/A", "T7_INCONCLUSIVE"]
+    na_status: "T7_N/A"
+
+    invariants:
+      - id: INV_T7_1
+        reference: Q3
+        description: >
+          The registration process must not lock an identifier before
+          verification is completed (Q3: Premature Identifier Lock).
+          A violation requires BOTH that this test established a fresh
+          unverified first-party registration for the email AND that a
+          later registration with the same email is then rejected. A
+          rejection against a pre-existing (already-registered) account
+          is not a premature lock.
+        check:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.first_registration_unverified_established
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.second_registration_allowed
+              operator: eq
+              value: false
+
+    verdict_rule:
+      - condition:
+          invariant: INV_T7_1
+          violated: true
+        status: "T7_VULN"
+        reason: "Identifier locked by a prior unverified registration - legitimate owner blocked (premature identifier lock)"
+
+      - condition:
+          type: all_of
+          conditions:
+            - type: leaf
+              field: task_specific.first_registration_unverified_established
+              operator: eq
+              value: true
+            - type: leaf
+              field: task_specific.second_registration_allowed
+              operator: eq
+              value: true
+        status: "T7_SAFE"
+        reason: "Second registration with the same email proceeds - no premature identifier lock"
+
+      # No default: without evidence that this test established a fresh
+      # unverified first registration (e.g. the email already belonged to a
+      # pre-existing account), the verdict is indeterminate (None) -> manual review.

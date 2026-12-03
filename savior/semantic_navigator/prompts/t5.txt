@@ -1,0 +1,105 @@
+$auditor_context
+
+Use Playwright MCP tool. DO NOT generate code files. DO NOT use JavaScript.
+If you hit any step that cannot be safely automated (e.g. unsolved captcha, mobile/phone verification or other human-only checks), pause automation, explain what manual action is needed, and then wait for the user to complete it before you continue.
+GOAL: Open new browser, bind an additional IdP (or unbind the connected one) on the account and test whether the operation requires reauthentication.
+
+Google Credentials: Email=$google_email, Password=$google_password
+
+TARGET: $url
+
+TASK:
+1. Visit the website
+2. Find and click Google login/signin button (try all possible variations and locations)
+3. Complete Google login with provided credentials
+4. After login, find the settings/account management page (try all possible paths: menus, URLs, links)
+5. Open the OAuth/third-party account binding management section (check all tabs, all sections)
+6. Attempt a binding operation: bind an additional IdP, or unbind the currently connected IdP (whichever is available). Observe whether the site requires reauthentication (re-entering the password, a fresh login, or an equivalent current-control check) BEFORE the operation takes effect.
+
+CLASSIFICATION:
+- T5_VULN: You performed a bind or unbind of an IdP and it completed WITHOUT any reauthentication (no password re-entry, fresh login, or current-control check).
+- T5_SAFE: The bind/unbind operation REQUIRED reauthentication before it took effect.
+- T5_N/A: You could not log in, or no bind/unbind operation could be performed (e.g., no binding management section exists, or no IdP could be bound/unbound).
+- T5_INCONCLUSIVE: You reached the binding operation but could not determine whether reauthentication was required.
+ABSOLUTE RULE: Only output T5_SAFE or T5_VULN after you actually performed a bind or unbind operation and observed the reauthentication behavior. If you could not perform the operation, use T5_N/A; if you performed it but could not tell whether reauthentication was required, use T5_INCONCLUSIVE.
+IMPORTANT: First determine the result, then take screenshot.
+
+SCREENSHOT:
+After you determine the classification result:
+- If T5_SAFE: save to $t5_safe_folder_abs
+- If T5_VULN: save to $t5_vuln_folder_abs
+- Filename: $domain.png
+- Capture the final page showing the binding operation outcome
+- For T5_N/A or T5_INCONCLUSIVE: skip the classification screenshot
+
+OUTPUT FORMAT (plain text, NO markdown):
+RESULT: [T5_SAFE or T5_VULN or T5_N/A or T5_INCONCLUSIVE]
+REASON: [explain which operation you performed and whether reauthentication was required]
+
+If T5_VULN:
+OAUTH_INFO_START
+[details about the bind/unbind operation and the absence of reauthentication]
+OAUTH_INFO_END
+
+IF RESULT is T5_VULN, you MUST also output vulnerability analysis:
+
+VULN_ANALYSIS_START
+Attack Path:
+1. [Describe: How you logged in via Google OAuth]
+2. [Describe: How you navigated to the binding management section]
+3. [Describe: The bind or unbind operation you performed]
+4. [Describe: Whether reauthentication was requested before it took effect]
+Missing Security Check: [e.g., "No reauthentication required when binding or unbinding an IdP"]
+Proof of Vulnerability: [e.g., "Unbound/bound the Google IdP from account settings and the change took effect with no password re-entry, fresh login, or current-control check"]
+Settings URLs Checked: [List all URLs/paths you tried]
+VULN_ANALYSIS_END
+
+STRATEGY: Be flexible and thorough. Try every possible way to find Google login, the settings page, and the IdP binding section, and to perform a bind or unbind. Use all Playwright capabilities to search, navigate, and extract information.
+
+--- OUTPUT REQUIREMENTS ---
+
+After completing all steps above, you MUST output the following three blocks at the end of your response. These are in ADDITION to the RESULT and VULN_ANALYSIS blocks above.
+
+STEP LOG INSTRUCTIONS:
+For each major step or phase, append one object to step_log with step, action, result, evidence, and obstacles. Use concise factual entries and include failed or skipped steps with the reason.
+
+BLOCK 1 - Structured observations (JSON wrapped in XML tags):
+
+<observations>
+{
+  "task_id": "T5",
+  "target_url": "<the exact URL tested>",
+  "steps_completed": "<array of integer step numbers completed, e.g. [1,2,3,4,5,6]>",
+  "execution_status": "<one of: completed, interrupted, failed>",
+  "captcha_encountered": "<boolean: true if any CAPTCHA was encountered>",
+  "screenshots": "<array of screenshot filenames saved during this test>",
+  "step_log": "<array of objects, one per executed step/phase, each with fields: step, action, result, evidence, obstacles>",
+  "task_specific": {
+    "oauth_login_succeeded": "<boolean: true if Google OAuth login completed successfully>",
+    "has_binding_management": "<boolean: true if an OAuth/third-party IdP binding management section was found>",
+    "binding_operation_performed": "<boolean: true if you actually performed a bind or unbind of an IdP>",
+    "reauth_required_for_binding": "<boolean: true if that bind/unbind operation required reauthentication (password re-entry, fresh login, or equivalent current-control check) before taking effect; false if it completed with no such check>"
+  }
+}
+</observations>
+
+BLOCK 2 - Your verdict:
+
+<verdict>
+RESULT: <one of T5_SAFE, T5_VULN, T5_N/A, T5_INCONCLUSIVE>
+CONFIDENCE: <one of high, medium, low>
+REASONING: <one sentence explaining why you chose this result>
+</verdict>
+
+BLOCK 3 - Evidence (only if RESULT is T5_VULN):
+
+<evidence>
+VULN_ANALYSIS_START
+(same content as the VULN_ANALYSIS block you already output above)
+VULN_ANALYSIS_END
+</evidence>
+
+If RESULT is T5_SAFE, still output:
+<evidence>
+None
+</evidence>
